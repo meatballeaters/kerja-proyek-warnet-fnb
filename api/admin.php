@@ -2,6 +2,117 @@
 require_once file_exists('config.php') ? 'config.php' : 'c.php';
 
 // -------------------------------------------------------------------
+// 0. PROTEKSI PASSWORD HALAMAN ADMIN
+// -------------------------------------------------------------------
+// Password diambil dari Environment Variable ADMIN_PASSWORD (atur di Vercel).
+// Jika belum diatur, pakai password default di bawah ini (SEGERA GANTI!).
+$ADMIN_PASSWORD = getenv('ADMIN_PASSWORD') ?: 'admin123';
+$AUTH_COOKIE    = 'cyberbite_admin_auth';
+$AUTH_LIFETIME  = 60 * 60 * 12; // login berlaku 12 jam
+
+function admin_auth_token($expires, $password) {
+    return $expires . '.' . hash_hmac('sha256', 'cyberbite-admin|' . $expires, $password);
+}
+
+function admin_is_logged_in($cookie, $password) {
+    if (empty($_COOKIE[$cookie])) return false;
+    $parts = explode('.', $_COOKIE[$cookie], 2);
+    if (count($parts) !== 2 || !ctype_digit($parts[0])) return false;
+    if ((int)$parts[0] < time()) return false;
+    return hash_equals(admin_auth_token($parts[0], $password), $_COOKIE[$cookie]);
+}
+
+function admin_set_cookie($name, $value, $expires) {
+    setcookie($name, $value, [
+        'expires'  => $expires,
+        'path'     => '/',
+        'secure'   => !empty($_SERVER['HTTPS']) || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https'),
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+}
+
+// Logout
+if (isset($_GET['action']) && $_GET['action'] === 'logout') {
+    admin_set_cookie($AUTH_COOKIE, '', time() - 3600);
+    header('Location: admin.php');
+    exit;
+}
+
+// Proses form login
+$login_error = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['admin_login_password'])) {
+    if (hash_equals($ADMIN_PASSWORD, (string)$_POST['admin_login_password'])) {
+        $expires = time() + $AUTH_LIFETIME;
+        admin_set_cookie($AUTH_COOKIE, admin_auth_token((string)$expires, $ADMIN_PASSWORD), $expires);
+        header('Location: admin.php');
+        exit;
+    }
+    $login_error = 'Password salah. Silakan coba lagi.';
+}
+
+// Belum login -> tampilkan halaman password & hentikan eksekusi
+if (!admin_is_logged_in($AUTH_COOKIE, $ADMIN_PASSWORD)) {
+    // Request AJAX / POST tanpa login ditolak
+    if (isset($_GET['action']) || ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']))) {
+        http_response_code(401);
+        header('Content-Type: application/json');
+        echo json_encode(['success' => false, 'message' => 'Sesi login admin habis. Silakan muat ulang halaman dan login kembali.']);
+        exit;
+    }
+    ?>
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login Admin - CyberBite</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>body { font-family: 'Plus Jakarta Sans', sans-serif; }</style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex items-center justify-center p-4 antialiased">
+    <form method="POST" action="admin.php" class="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl p-7 shadow-2xl space-y-5">
+        <div class="flex flex-col items-center text-center gap-3">
+            <div class="bg-gradient-to-tr from-cyan-600 to-indigo-600 p-3.5 rounded-2xl text-white shadow-lg">
+                <i class="fa-solid fa-lock text-xl"></i>
+            </div>
+            <div>
+                <h1 class="font-extrabold text-lg text-white tracking-wide">CYBERBITE ADMIN</h1>
+                <p class="text-xs text-slate-400">Masukkan password untuk membuka panel admin</p>
+            </div>
+        </div>
+
+        <?php if ($login_error): ?>
+            <div class="bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-bold px-3 py-2.5 rounded-xl flex items-center gap-2">
+                <i class="fa-solid fa-circle-exclamation"></i>
+                <span><?= htmlspecialchars($login_error) ?></span>
+            </div>
+        <?php endif; ?>
+
+        <div class="relative">
+            <i class="fa-solid fa-key absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 text-sm"></i>
+            <input type="password" id="admin_login_password" name="admin_login_password" required autofocus placeholder="Password admin"
+                   class="w-full bg-slate-950 text-sm pl-10 pr-11 py-3 rounded-xl border border-slate-800 focus:outline-none focus:border-cyan-500">
+            <button type="button" onclick="const i=document.getElementById('admin_login_password');i.type=i.type==='password'?'text':'password';this.firstElementChild.classList.toggle('fa-eye');this.firstElementChild.classList.toggle('fa-eye-slash');"
+                    class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white">
+                <i class="fa-solid fa-eye text-sm"></i>
+            </button>
+        </div>
+
+        <button type="submit" class="w-full bg-cyan-600 hover:bg-cyan-500 text-white font-extrabold text-sm py-3 rounded-xl shadow-lg transition-all flex items-center justify-center gap-2">
+            <i class="fa-solid fa-right-to-bracket"></i>
+            <span>Masuk</span>
+        </button>
+    </form>
+</body>
+</html>
+    <?php
+    exit;
+}
+
+// -------------------------------------------------------------------
 // 1. AJAX REAL-TIME POLLING ENDPOINT FOR DASHBOARD LIVE DATA
 // -------------------------------------------------------------------
 if (isset($_GET['action']) && $_GET['action'] === 'get_realtime_data') {
@@ -508,6 +619,10 @@ try {
             <a href="index.php" target="_blank" class="w-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold py-2 rounded-xl flex items-center justify-center gap-2 transition-all">
                 <i class="fa-solid fa-external-link text-[10px]"></i>
                 <span>Buka Tampilan PC Client</span>
+            </a>
+            <a href="admin.php?action=logout" onclick="return confirm('Keluar dari panel admin?')" class="w-full bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-400 text-xs font-bold py-2 rounded-xl flex items-center justify-center gap-2 transition-all">
+                <i class="fa-solid fa-right-from-bracket text-[10px]"></i>
+                <span>Logout</span>
             </a>
         </div>
     </aside>
